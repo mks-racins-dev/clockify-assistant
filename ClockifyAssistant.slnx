@@ -1,0 +1,12 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ClockifyAssistant.Application/ClockifyAssistant.Application.csproj" />
+    <Project Path="src/ClockifyAssistant.Domain/ClockifyAssistant.Domain.csproj" />
+    <Project Path="src/ClockifyAssistant.Host/ClockifyAssistant.Host.csproj" />
+    <Project Path="src/ClockifyAssistant.Infrastructure/ClockifyAssistant.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ClockifyAssistant.IntegrationTests/ClockifyAssistant.IntegrationTests.csproj" />
+    <Project Path="tests/ClockifyAssistant.UnitTests/ClockifyAssistant.UnitTests.csproj" />
+  </Folder>
+</Solution>
