@@ -121,7 +121,7 @@ public sealed class PostgresFlowTests : IAsyncLifetime
         var replies = await Run(sp => sp.GetRequiredService<AssistantBot>().HandleTextAsync("сегодня по полярис запускала рекламу полтора часа", false, default));
         Assert.Contains("Polaris / Meta Ads", replies[0].Text);
 
-        var summary = await Run(sp => sp.GetRequiredService<AssistantBot>().HandleCommandAsync("/summary", default));
+        var summary = await Run(sp => sp.GetRequiredService<AssistantBot>().HandleTextAsync(BotReply.MenuSummary, false, default));
         var approve = summary[^1].Buttons!.SelectMany(r => r).Single(b => b.Data.StartsWith("ap:")).Data;
 
         var outcome = await Run(sp => sp.GetRequiredService<AssistantBot>().HandleCallbackAsync(approve, 42, default));

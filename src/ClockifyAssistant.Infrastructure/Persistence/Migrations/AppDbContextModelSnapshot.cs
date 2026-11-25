@@ -550,6 +550,12 @@ namespace ClockifyAssistant.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<DateOnly?>("ActiveDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateOnly?>("ActiveDateSetOn")
+                        .HasColumnType("date");
+
                     b.Property<string>("ClockifyUserId")
                         .HasColumnType("text");
 

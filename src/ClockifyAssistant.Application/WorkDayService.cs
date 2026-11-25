@@ -82,7 +82,7 @@ public sealed class WorkDayService(
 
     /// <summary>Entries shown to the user with stable numbering (manual Clockify records included).</summary>
     public static List<WorkEntry> Visible(WorkDay day) =>
-        day.Entries.Where(e => e.IsActive)
+        day.Entries.Where(e => e.IsActive && !e.IsManualClockify)
             .OrderBy(e => e.Status == EntryStatus.Suggested)
             .ThenBy(e => e.Id)
             .ToList();

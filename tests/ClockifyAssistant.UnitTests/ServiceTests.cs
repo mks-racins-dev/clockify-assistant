@@ -62,15 +62,13 @@ public class WorkEntryTests
     }
 
     [Fact]
-    public async Task Campaign_launch_suggests_placement_check()
+    public async Task Reported_task_is_confirmed_without_extra_suggestions()
     {
         await using var host = await TestHost.CreateAsync(Monday.ToDateTime(new TimeOnly(11, 0)));
         var outcome = await host.RunAsync(sp => sp.GetRequiredService<WorkEntryService>().AddAsync(
             new AddTaskInput(Monday, "полярис", null, "запуск рекламной кампании", 90, true, EntrySource.UserVoice), default));
         Assert.Equal(EntryStatus.Confirmed, outcome.Entry.Status);
-        Assert.NotNull(outcome.DependencySuggestion);
-        Assert.Equal(EntryStatus.Suggested, outcome.DependencySuggestion!.Status);
-        Assert.False(outcome.DependencySuggestion.CountsTowardsTotal);
+        Assert.Null(outcome.DependencySuggestion);
     }
 
     [Fact]
@@ -110,20 +108,49 @@ public class TimesheetFlowTests
     }
 
     [Fact]
-    public async Task Suggestions_fill_only_deficit_and_are_not_counted()
+    public async Task Summary_has_recurring_and_reported_tasks_and_approve_button()
     {
         await using var host = await DayWithWorkAsync();
         var r = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
-        var suggested = r.Day!.Entries.Where(e => e.Status == EntryStatus.Suggested).ToList();
-        Assert.NotEmpty(suggested);
-        var counted = r.Day.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0);
-        Assert.Equal((175 + 120) * 60, counted);
-        Assert.True(suggested.Sum(e => e.DurationSeconds ?? 0) <= 480 * 60 - counted + 60 * 60);
-        Assert.Contains("Остаток", r.Messages[^1].Text + string.Concat(r.Messages.Select(m => m.Text)));
+        Assert.Equal((175 + 120) * 60, r.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        var text = string.Concat(r.Messages.Select(m => m.Text));
+        Assert.Contains("Итого: 4 ч 55 мин", text);
+        Assert.Contains(r.Messages[^1].Buttons!.SelectMany(b => b), b => b.Data.StartsWith("ap:"));
     }
 
     [Fact]
-    public async Task Manual_clockify_entries_are_counted_and_not_recreated()
+    public async Task Short_day_offers_in_passing_tasks_only_up_to_target_and_only_confirmed_count()
+    {
+        await using var host = await DayWithWorkAsync(); // 175 + 120 = 295 min → 185 min missing
+        var r = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
+        var offered = r.Day!.Entries.Where(e => e.Status == EntryStatus.Suggested).ToList();
+        Assert.NotEmpty(offered);
+        Assert.True(offered.Sum(e => e.DurationSeconds ?? 0) <= (185 + 10) * 60);
+        Assert.DoesNotContain(offered, e => e.Description.Contains("плейсмент")); // no launch today
+        Assert.Equal(295 * 60, r.Day.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        Assert.Contains("Что из этого вы делали", string.Concat(r.Messages.Select(m => m.Text)));
+
+        // Confirm one, decline another; regenerate → declined one is not offered again.
+        var bot = (IServiceProvider sp) => sp.GetRequiredService<AssistantBot>();
+        await host.RunAsync(sp => bot(sp).HandleCallbackAsync($"sg:{offered[0].Id}", TestHost.UserId, default));
+        await host.RunAsync(sp => bot(sp).HandleCallbackAsync($"sx:{offered[1].Id}", TestHost.UserId, default));
+        var r2 = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
+        Assert.Equal(295 * 60 + offered[0].DurationSeconds, r2.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        Assert.DoesNotContain(r2.Day.Entries, e => e.Status == EntryStatus.Suggested && e.OccurrenceKey == offered[1].OccurrenceKey);
+    }
+
+    [Fact]
+    public async Task Placement_check_offered_after_campaign_launch()
+    {
+        await using var host = await TestHost.CreateAsync(Monday.ToDateTime(new TimeOnly(16, 0)));
+        await host.RunAsync(sp => sp.GetRequiredService<WorkEntryService>().AddAsync(
+            new AddTaskInput(Monday, "полярис", null, "запуск рекламной кампании", 90, true, EntrySource.UserVoice), default));
+        var r = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
+        Assert.Contains(r.Day!.Entries, e => e.Status == EntryStatus.Suggested && e.Description.Contains("плейсмент") && e.RawClient == "Polaris");
+    }
+
+    [Fact]
+    public async Task Existing_clockify_entries_are_ignored_day_is_filled_as_if_empty()
     {
         await using var host = await DayWithWorkAsync();
         var tz = TimeZoneInfo.FindSystemTimeZoneById("Europe/Riga");
@@ -131,10 +158,9 @@ public class TimesheetFlowTests
         host.Clockify.Entries.Add(new("manual1", "ручная запись", "p3", null, true, start, start.AddHours(1)));
 
         var r = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
-        var rev = r.Revision!;
-        var manual = rev.Entries.Single(e => e.IsManualClockify);
-        Assert.Null(manual.Operation);
-        Assert.All(rev.Entries.Where(e => !e.IsManualClockify), e => Assert.False(e.StartUtc < manual.EndUtc && manual.StartUtc < e.EndUtc));
+        Assert.DoesNotContain(r.Revision!.Entries, e => e.IsManualClockify);
+        Assert.Equal((175 + 120) * 60, r.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        Assert.Contains(r.Revision.Entries, e => e.StartUtc == start); // day starts at 08:00 regardless
     }
 
     [Fact]
@@ -293,16 +319,7 @@ public class NotificationTests
         var count = host.Notifier.Sent.Count;
         await host.RunAsync(sp => sp.GetRequiredService<NotificationService>().CatchUpAsync(default));
         Assert.Equal(count, host.Notifier.Sent.Count);
-        Assert.Contains(host.Notifier.Sent, m => m.Text.Contains("23.11.2026"));
-    }
-
-    [Fact]
-    public async Task Reminder_skipped_when_synced_and_sent_when_pending()
-    {
-        await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 23, 18, 5, 0));
-        await host.RunAsync(sp => sp.GetRequiredService<WorkDayService>().EnsureDayAsync(new(2026, 11, 23), default));
-        await host.RunAsync(sp => sp.GetRequiredService<NotificationService>().SendReminderAsync(new(2026, 11, 23), default));
-        Assert.Single(host.Notifier.Sent, m => m.Text.Contains("не утверждена"));
+        Assert.Contains(host.Notifier.Sent, m => m.Text.Contains("23.11"));
     }
 }
 
@@ -319,12 +336,12 @@ public class BotTests
     }
 
     [Fact]
-    public async Task Ai_failure_offers_manual_input()
+    public async Task Ai_failure_is_reported()
     {
         await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 23, 12, 0, 0));
         host.Parser.Next = null;
         var r = await host.RunAsync(sp => sp.GetRequiredService<AssistantBot>().HandleTextAsync("что-то", false, default));
-        Assert.Contains("/add", r[0].Text);
+        Assert.Contains("Не получилось", r[0].Text);
     }
 
     [Fact]
@@ -339,25 +356,78 @@ public class BotTests
         var r = await host.RunAsync(sp => sp.GetRequiredService<AssistantBot>().HandleTextAsync("сегодня по полярис запускала рекламу полтора часа, по uniki отчет час", true, default));
         Assert.Contains("Polaris / Meta Ads", r[0].Text);
         Assert.Contains("♻️", r[0].Text); // weekly report updated, not duplicated
-        Assert.Contains("плейсмент", r[0].Text);
+        Assert.DoesNotContain("плейсмент", r[0].Text); // no automatic suggestions
     }
 
     [Fact]
-    public async Task Manual_add_command_works_without_ai()
+    public async Task Other_day_button_routes_tasks_to_picked_date_until_back_to_today()
     {
-        await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 23, 12, 0, 0));
-        var r = await host.RunAsync(sp => sp.GetRequiredService<AssistantBot>().HandleTextAsync("/add Hungry Angry; оптимизация кампаний; 45", false, default));
-        Assert.Contains("Hungry Angry / Meta Ads", r[0].Text);
+        await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 24, 12, 0, 0)); // Tue
+        var bot = (IServiceProvider sp) => sp.GetRequiredService<AssistantBot>();
+        var picker = await host.RunAsync(sp => bot(sp).HandleTextAsync(BotReply.MenuOtherDay, false, default));
+        var yesterday = picker[0].Buttons!.SelectMany(b => b).Single(b => b.Text == "вчера").Data;
+        Assert.Equal("dt:20261123", yesterday);
+        await host.RunAsync(sp => bot(sp).HandleCallbackAsync(yesterday, TestHost.UserId, default));
+
+        host.Parser.Next = new ParsedMessage(UserIntent.AddTasks, [new ParsedTask("uniki", null, "анализ кампаний", 45, true, null)],
+            null, null, null, null, null, null, []);
+        var added = await host.RunAsync(sp => bot(sp).HandleTextAsync("по uniki анализ 45 минут", false, default));
+        Assert.Contains("[23.11]", added[0].Text);
+
+        var summary = await host.RunAsync(sp => bot(sp).HandleTextAsync(BotReply.MenuSummary, false, default));
+        Assert.Contains("23.11", summary[0].Text);
+        Assert.Contains("анализ кампаний", string.Concat(summary.Select(m => m.Text)));
+
+        var today = await host.RunAsync(sp => bot(sp).HandleTextAsync(BotReply.MenuToday, false, default));
+        Assert.Contains("24.11", today[0].Text);
+        Assert.DoesNotContain("анализ кампаний", today[0].Text);
+
+        var order = picker[0].Buttons!.SelectMany(b => b).Select(b => b.Text).Take(4).ToList();
+        Assert.Equal(["сегодня", "вчера", "завтра", "22.11 вс 🏖"], order);
+
+        // Weekends are shown, marked, and explained when picked.
+        var sunday = picker[0].Buttons!.SelectMany(b => b).Single(b => b.Data == "dt:20261122");
+        Assert.Contains("🏖", sunday.Text);
+        var sun = await host.RunAsync(sp => bot(sp).HandleCallbackAsync(sunday.Data, TestHost.UserId, default));
+        Assert.Contains("выходной", sun.Replies[0].Text);
+
+        // The picked day expires at midnight.
+        await host.RunAsync(sp => bot(sp).HandleCallbackAsync("dt:20261123", TestHost.UserId, default));
+        host.Clock.UtcNow = host.Clock.UtcNow.AddDays(1);
+        var next = await host.RunAsync(sp => bot(sp).HandleTextAsync(BotReply.MenuSummary, false, default));
+        Assert.Contains("25.11", next[0].Text);
     }
 
     [Fact]
-    public async Task Template_change_requires_confirmation()
+    public async Task Menu_today_summary_and_edit_buttons()
     {
-        await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 23, 12, 0, 0));
-        var r = await host.RunAsync(sp => sp.GetRequiredService<AssistantBot>().HandleTextAsync("/template_set 1 10", false, default));
-        var data = r[0].Buttons![0][0].Data;
-        Assert.Equal(5, await host.RunAsync(sp => sp.GetRequiredService<IAppDbContext>().Templates.Where(t => t.Id == 1).Select(t => t.DefaultMinutes).FirstAsync()));
-        await host.RunAsync(sp => sp.GetRequiredService<AssistantBot>().HandleCallbackAsync(data, TestHost.UserId, default));
-        Assert.Equal(10, await host.RunAsync(sp => sp.GetRequiredService<IAppDbContext>().Templates.Where(t => t.Id == 1).Select(t => t.DefaultMinutes).FirstAsync()));
+        await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 23, 16, 0, 0));
+        var bot = (IServiceProvider sp) => sp.GetRequiredService<AssistantBot>();
+        var start = await host.RunAsync(sp => bot(sp).HandleTextAsync("/start", false, default));
+        Assert.True(start[0].MainMenu);
+        var today = await host.RunAsync(sp => bot(sp).HandleTextAsync(BotReply.MenuToday, false, default));
+        Assert.Contains("23.11", today[0].Text);
+
+        var summary = await host.RunAsync(sp => bot(sp).HandleTextAsync(BotReply.MenuSummary, false, default));
+        var buttons = summary[^1].Buttons!.SelectMany(b => b).ToList();
+        var edit = buttons.Single(b => b.Data.StartsWith("ed:")).Data;
+
+        // Edit → pick task → pick duration.
+        var picker = await host.RunAsync(sp => bot(sp).HandleCallbackAsync(edit, TestHost.UserId, default));
+        var first = picker.Replies[0].Buttons![0][0].Data;
+        var durations = await host.RunAsync(sp => bot(sp).HandleCallbackAsync(first, TestHost.UserId, default));
+        var thirty = durations.Replies[0].Buttons![0].Single(b => b.Text == "30м").Data;
+        var saved = await host.RunAsync(sp => bot(sp).HandleCallbackAsync(thirty, TestHost.UserId, default));
+        Assert.Contains("30 мин", saved.Replies[0].Text);
+
+        // The old approve button is now stale; the refreshed summary approves and writes to Clockify.
+        var old = buttons.Single(b => b.Data.StartsWith("ap:")).Data;
+        var stale = await host.RunAsync(sp => bot(sp).HandleCallbackAsync(old, TestHost.UserId, default));
+        Assert.Equal("Не утверждено", stale.Toast);
+        var fresh = await host.RunAsync(sp => bot(sp).HandleTextAsync(BotReply.MenuSummary, false, default));
+        var approve = fresh[^1].Buttons!.SelectMany(b => b).Single(b => b.Data.StartsWith("ap:")).Data;
+        var ok = await host.RunAsync(sp => bot(sp).HandleCallbackAsync(approve, TestHost.UserId, default));
+        Assert.Equal("Утверждено", ok.Toast);
+        Assert.Equal(10, host.Clockify.CreateCalls);
     }
 }

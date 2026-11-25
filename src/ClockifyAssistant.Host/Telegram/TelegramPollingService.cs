@@ -35,15 +35,6 @@ public sealed class TelegramPollingService(ITelegramBotClient bot, IServiceScope
         [
             new BotCommand { Command = "today", Description = "Задачи за сегодня" },
             new BotCommand { Command = "summary", Description = "Сводка и утверждение" },
-            new BotCommand { Command = "yesterday", Description = "Сводка за вчера" },
-            new BotCommand { Command = "week", Description = "Недельная статистика" },
-            new BotCommand { Command = "add", Description = "Добавить задачу" },
-            new BotCommand { Command = "pending", Description = "Незакрытые дни" },
-            new BotCommand { Command = "templates", Description = "Шаблоны" },
-            new BotCommand { Command = "projects", Description = "Проекты и алиасы" },
-            new BotCommand { Command = "refresh", Description = "Обновить из Clockify" },
-            new BotCommand { Command = "status", Description = "Статус" },
-            new BotCommand { Command = "help", Description = "Помощь" },
         ], cancellationToken: ct);
 
         var me = await bot.GetMe(ct);

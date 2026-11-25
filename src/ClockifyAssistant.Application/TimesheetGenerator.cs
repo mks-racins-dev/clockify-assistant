@@ -8,56 +8,19 @@ namespace ClockifyAssistant.Application;
 public sealed record SummaryResult(WorkDay? Day, TimesheetRevision? Revision, IReadOnlyList<BotReply> Messages);
 
 public sealed class TimesheetGenerator(
-    IAppDbContext db, TimeContext time, WorkDayService days, ClockifyCatalogService catalog, IClockifyApi clockify,
-    TaskSuggestionService suggestions, ILogger<TimesheetGenerator> log)
+    IAppDbContext db, TimeContext time, WorkDayService days, ClockifyCatalogService catalog,
+    TaskSuggestionService suggestions)
 {
-    /// <summary>UC-19/UC-25: imports manual Clockify entries and the running timer; never re-creates them.</summary>
-    public async Task<string?> ImportRemoteAsync(WorkDay day, CancellationToken ct)
+    /// <summary>
+    /// By design the bot does not read what is already in Clockify: the day is filled as if it were empty.
+    /// Entries imported by an older version are hidden so they don't affect totals.
+    /// </summary>
+    private async Task HideImportedAsync(WorkDay day, CancellationToken ct)
     {
-        if (!clockify.IsConfigured) return "Clockify не настроен — ручные записи не загружены.";
-        try
-        {
-            var (ws, user) = await catalog.EnsureIdentityAsync(ct);
-            var (from, to) = time.DayRangeUtc(day.Date);
-            var remote = await clockify.GetTimeEntriesAsync(ws, user, from, to, ct);
-            var projects = await db.Projects.AsNoTracking().ToDictionaryAsync(p => p.ExternalId, p => p.Id, ct);
-            var ours = day.Entries.Where(e => !e.IsManualClockify && e.ExternalId != null).Select(e => e.ExternalId!).ToHashSet();
-            var pendingCreates = await db.Outbox.AsNoTracking()
-                .Where(o => o.ExternalId != null).Select(o => o.ExternalId!).ToListAsync(ct);
-            ours.UnionWith(pendingCreates);
-
-            var imported = day.Entries.Where(e => e.IsManualClockify).ToList();
-            var seen = new HashSet<string>();
-            foreach (var r in remote)
-            {
-                if (ours.Contains(r.Id)) continue;
-                seen.Add(r.Id);
-                var e = imported.FirstOrDefault(x => x.ExternalId == r.Id);
-                if (e is null)
-                {
-                    e = new WorkEntry { ExternalId = r.Id, Source = EntrySource.ClockifyImport, CreatedUtc = time.NowUtc };
-                    day.Entries.Add(e);
-                }
-                var end = r.End;
-                e.ProjectId = r.ProjectId is not null && projects.TryGetValue(r.ProjectId, out var pid) ? pid : null;
-                e.Description = r.Description ?? "";
-                e.StartUtc = r.Start;
-                e.EndUtc = end;
-                e.IsRunning = end is null;
-                e.DurationSeconds = (int)((end ?? time.NowUtc) - r.Start).TotalSeconds;
-                e.DurationSource = DurationSource.Measured;
-                e.Status = EntryStatus.Synced;
-                e.UpdatedUtc = time.NowUtc;
-            }
-            foreach (var e in imported.Where(e => !seen.Contains(e.ExternalId!))) e.Status = EntryStatus.Cancelled;
-            await db.SaveChangesAsync(ct);
-            return null;
-        }
-        catch (Exception ex) when (ex is ClockifyApiException or HttpRequestException or TaskCanceledException && !ct.IsCancellationRequested)
-        {
-            log.LogWarning(ex, "Не удалось прочитать записи Clockify за {Date}", day.Date);
-            return "Не удалось прочитать записи Clockify — ручные записи могут быть не учтены.";
-        }
+        var imported = day.Entries.Where(e => e.IsManualClockify && e.Status != EntryStatus.Cancelled).ToList();
+        if (imported.Count == 0) return;
+        foreach (var e in imported) e.Status = EntryStatus.Cancelled;
+        await db.SaveChangesAsync(ct);
     }
 
     public async Task<SummaryResult> GenerateAsync(DateOnly date, bool createRevision, CancellationToken ct)
@@ -67,15 +30,18 @@ public sealed class TimesheetGenerator(
         await db.WorkEntries.Where(e => e.WorkDayId == day.Id).Include(e => e.Template).Include(e => e.Project).LoadAsync(ct);
 
         var warnings = new List<string>();
-        if (await ImportRemoteAsync(day, ct) is { } w) warnings.Add(w);
+        await HideImportedAsync(day, ct);
 
-        var totalSeconds = day.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0);
-        var deficit = day.TargetMinutes * 60 - totalSeconds;
-        if (createRevision && deficit > 0 && rule.IsWorking)
+        // Short of 8 hours → propose tasks from the "in passing" list (counted only after the user confirms each).
+        var deficit = day.TargetMinutes * 60 - day.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0);
+        if (createRevision && deficit > 0 && rule.IsWorking && day.Status is not (WorkDayStatus.Approved or WorkDayStatus.Syncing))
         {
-            await suggestions.SuggestAsync(day, deficit, ct);
-            await db.SaveChangesAsync(ct);
-            await db.WorkEntries.Where(e => e.WorkDayId == day.Id).Include(e => e.Project).LoadAsync(ct);
+            var pending = day.Entries.Where(e => e.Status == EntryStatus.Suggested).Sum(e => e.DurationSeconds ?? 0);
+            if (await suggestions.SuggestAsync(day, deficit - pending, ct) is { Count: > 0 })
+            {
+                await db.SaveChangesAsync(ct);
+                await db.WorkEntries.Where(e => e.WorkDayId == day.Id).Include(e => e.Project).LoadAsync(ct);
+            }
         }
 
         if (day.Status is WorkDayStatus.Approved or WorkDayStatus.Syncing)
@@ -140,10 +106,10 @@ public sealed class TimesheetGenerator(
 
         var countable = day.Entries.Where(e => e.CountsTowardsTotal && !e.IsManualClockify && e.DurationSeconds > 0 && e.ProjectId is not null).ToList();
         foreach (var e in countable.Where(e => e.ExternalId is not null && e.StartUtc is not null))
-            busy.Add(new Interval(e.StartUtc!.Value, e.StartUtc.Value.AddSeconds(e.DurationSeconds!.Value)));
+            busy.Add(new Interval(e.StartUtc!.Value, e.StartUtc.Value.AddSeconds(WithSeconds(e.Id, e.DurationSeconds!.Value))));
 
         var requests = countable.Where(e => e.ExternalId is null)
-            .Select(e => new AllocationRequest(e.Id, e.DurationSeconds!.Value,
+            .Select(e => new AllocationRequest(e.Id, WithSeconds(e.Id, e.DurationSeconds!.Value),
                 e.Template?.FixedStart is { } fs ? time.ToUtc(day.Date, fs) : null))
             .ToList();
         var allocation = TimeAllocator.Allocate(windowStart, windowEnd, busy, requests);
@@ -159,7 +125,7 @@ public sealed class TimesheetGenerator(
             if (allocation.TryGetValue(e.Id, out var iv)) (start, end) = (iv.Start, iv.End);
             else if (e.StartUtc is not null) (start, end) = (e.StartUtc.Value, e.EndUtc ?? e.StartUtc.Value.AddSeconds(e.DurationSeconds ?? 0));
             else continue;
-            if (!e.IsManualClockify && e.ExternalId is not null) end = start.AddSeconds(e.DurationSeconds ?? 0);
+            if (!e.IsManualClockify && e.ExternalId is not null) end = start.AddSeconds(WithSeconds(e.Id, e.DurationSeconds ?? 0));
 
             if (!e.IsManualClockify) { e.StartUtc = start; e.EndUtc = end; }
 
@@ -198,6 +164,14 @@ public sealed class TimesheetGenerator(
         return list;
     }
 
+    /// <summary>
+    /// Clockify entries carry seconds: whole-minute durations get 1–59 extra seconds,
+    /// stable per entry (same value on every summary, so the version signature doesn't change).
+    /// Durations the user gave with seconds are kept as is.
+    /// </summary>
+    public static int WithSeconds(int entryId, int durationSeconds) =>
+        durationSeconds % 60 != 0 ? durationSeconds : durationSeconds + 1 + (int)((uint)(entryId * 2654435761u) % 59);
+
     public static List<string> Blockers(WorkDay day, IReadOnlyList<TimesheetRevisionEntry> snapshot)
     {
         var b = new List<string>();
@@ -219,80 +193,61 @@ public sealed class TimesheetGenerator(
         WorkDay day, DayRule rule, TimesheetRevision? revision, List<TimesheetRevisionEntry>? snapshot,
         List<string> warnings, string? footer, List<string>? blockers = null)
     {
-        var visible = WorkDayService.Visible(day);
-        var snap = snapshot?.ToDictionary(s => s.WorkEntryId, s => s) ?? [];
+        var visible = WorkDayService.Visible(day).Where(e => e.Status != EntryStatus.Suggested).ToList();
+        foreach (var old in visible.Where(e => e.IsManualClockify).ToList()) visible.Remove(old); // never shown (legacy imports)
         var sb = new StringBuilder();
-        sb.AppendLine($"📅 {day.Date:dd.MM.yyyy} ({Ru(day.Date.DayOfWeek)})" + (revision is not null ? $" · версия {revision.Version}" : "") + $" · {StatusText(day.Status)}");
-        if (!rule.IsWorking) sb.AppendLine($"Нерабочий день: {rule.Reason ?? rule.Kind.ToString()}");
-        sb.AppendLine("Интервалы — восстановленное расписание, не фактические замеры.");
+        sb.AppendLine($"📅 {day.Date:dd.MM} ({Ru(day.Date.DayOfWeek)})");
+        if (day.Status == WorkDayStatus.Synced) sb.AppendLine("✅ Записано в Clockify");
+        if (!rule.IsWorking) sb.AppendLine($"Нерабочий день: {rule.Reason ?? "выходной"}");
 
-        void Section(string title, IEnumerable<WorkEntry> items)
+        var mine = visible.Where(e => !e.IsManualClockify).ToList();
+        if (mine.Count > 0)
         {
-            var list = items.ToList();
-            if (list.Count == 0) return;
-            sb.AppendLine().AppendLine(title);
-            foreach (var e in list) sb.AppendLine(Line(visible.IndexOf(e) + 1, e, snap.GetValueOrDefault(e.Id)));
+            sb.AppendLine();
+            foreach (var e in mine) sb.AppendLine(Line(visible.IndexOf(e) + 1, e));
         }
-
-        Section("🔁 Регулярные (оценка по шаблону):", visible.Where(e => e.Source is EntrySource.DailyTemplate or EntrySource.WeeklyTemplate && e.Status != EntryStatus.NeedsClarification));
-        Section("📝 Задачи:", visible.Where(e =>
-            e.Source is EntrySource.UserText or EntrySource.UserVoice or EntrySource.AdditionalTemplate or EntrySource.DependencyRule &&
-            e.Status is not (EntryStatus.Suggested or EntryStatus.NeedsClarification)));
-        Section("⏱ Ручные записи Clockify:", visible.Where(e => e.IsManualClockify && !e.IsRunning));
-        Section("▶️ Активный таймер (не учитывается):", visible.Where(e => e.IsRunning));
-        Section("❓ Требуют уточнения:", visible.Where(e => e.Status == EntryStatus.NeedsClarification));
-        Section("💡 Предложения (подтвердите, только если действительно выполнено):", visible.Where(e => e.Status == EntryStatus.Suggested));
+        var manual = visible.Where(e => e.IsManualClockify && !e.IsRunning).ToList();
+        if (manual.Count > 0)
+        {
+            sb.AppendLine().AppendLine("Уже есть в Clockify (вы внесли сами):");
+            foreach (var e in manual) sb.AppendLine("• " + Line(0, e)[3..]);
+        }
 
         var total = day.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0);
-        var target = day.TargetMinutes * 60;
-        sb.AppendLine().AppendLine($"Итого: {TextNormalizer.FormatMinutes(total)} из {TextNormalizer.FormatMinutes(target)}");
-        if (total < target) sb.AppendLine($"Остаток: {TextNormalizer.FormatMinutes(target - total)}");
-        else if (total > target) sb.AppendLine($"Превышение: {TextNormalizer.FormatMinutes(total - target)} (не сокращается автоматически)");
+        sb.AppendLine().AppendLine($"Итого: {TextNormalizer.FormatMinutes(total)} из {TextNormalizer.FormatMinutes(day.TargetMinutes * 60)}");
 
-        if (!day.Entries.Any(e => e.IsActive && e.Source is EntrySource.UserText or EntrySource.UserVoice) && rule.IsWorking)
-            sb.AppendLine().AppendLine("За день не было сообщений о задачах. Напишите или надиктуйте, что ещё было сделано.");
-
-        if (snapshot is not null)
+        var offered = WorkDayService.Visible(day).Where(e => e.Status == EntryStatus.Suggested).ToList();
+        if (offered.Count > 0)
         {
-            var ops = snapshot.Where(s => s.Operation is not null).GroupBy(s => s.Operation).Select(g => $"{OpText(g.Key!.Value)}: {g.Count()}").ToList();
-            if (ops.Count > 0) sb.AppendLine().AppendLine("Будет отправлено в Clockify — " + string.Join(", ", ops));
+            sb.AppendLine().AppendLine("💡 До 8 часов не хватает. Что из этого вы делали? Отметьте кнопками:");
+            foreach (var (e, i) in offered.Select((e, i) => (e, i))) sb.AppendLine($"{(char)('А' + i)}. " + Line(0, e)[3..]);
         }
+
+        if (rule.IsWorking && !day.Entries.Any(e => e.IsActive && e.Source is EntrySource.UserText or EntrySource.UserVoice))
+            sb.AppendLine("Вы ещё не писали, что делали сегодня — напишите или надиктуйте.");
         foreach (var w in warnings) sb.AppendLine("⚠️ " + w);
-        if (blockers is { Count: > 0 }) sb.AppendLine("⛔ Утверждение недоступно: " + string.Join("; ", blockers));
-        if (footer is not null) sb.AppendLine().AppendLine(footer);
+        if (blockers is { Count: > 0 }) sb.AppendLine("Чтобы утвердить, уточните задачи с ❓.");
+        if (footer is not null) sb.AppendLine(footer);
 
         var buttons = new List<IReadOnlyList<Button>>();
-        foreach (var s in visible.Where(e => e.Status == EntryStatus.Suggested))
-        {
-            var n = visible.IndexOf(s) + 1;
-            buttons.Add([new Button($"✅ №{n} выполнено", $"sg:{s.Id}"), new Button($"✖ №{n} не было", $"sx:{s.Id}")]);
-        }
-        foreach (var c in visible.Where(e => e.Status == EntryStatus.NeedsClarification).Take(5))
+        foreach (var (e, i) in offered.Select((e, i) => (e, i)))
+            buttons.Add([new Button($"✅ {(char)('А' + i)} делала", $"sg:{e.Id}"), new Button($"✖ {(char)('А' + i)} нет", $"sx:{e.Id}")]);
+        foreach (var c in visible.Where(e => e.Status == EntryStatus.NeedsClarification).Take(8))
             buttons.Add([new Button($"❓ Уточнить №{visible.IndexOf(c) + 1}", $"cl:{c.Id}")]);
-        buttons.Add([new Button("✏️ Изменить", $"ed:{day.Id}"), new Button("🚫 Исключить", $"xl:{day.Id}")]);
-        var last = new List<Button> { new("🔄 Обновить сводку", $"rf:{day.Date:yyyyMMdd}") };
+        if (mine.Count > 0 && day.Status is not (WorkDayStatus.Approved or WorkDayStatus.Syncing))
+            buttons.Add([new Button("✏️ Изменить время", $"ed:{day.Id}"), new Button("🚫 Убрать", $"xl:{day.Id}")]);
         if (revision is not null && blockers is not { Count: > 0 })
-            last.Add(new Button("✅ Утвердить и записать", $"ap:{revision.Id}:{revision.PayloadHash[..8]}"));
-        buttons.Add(last);
+            buttons.Add([new Button("✅ Утвердить и записать в Clockify", $"ap:{revision.Id}:{revision.PayloadHash[..8]}")]);
 
-        return Paginate(sb.ToString(), buttons);
+        return Paginate(sb.ToString(), buttons.Count > 0 ? buttons : null);
     }
 
-    private string Line(int n, WorkEntry e, TimesheetRevisionEntry? s)
+    private static string Line(int n, WorkEntry e)
     {
-        var who = e.Project?.DisplayName ?? e.RawClient ?? "?";
+        var who = e.Project?.ClientName ?? e.Project?.Name ?? e.RawClient ?? "?";
         var dur = e.DurationSeconds is > 0 ? TextNormalizer.FormatMinutes(e.DurationSeconds.Value) : "время?";
-        var est = e.DurationSource switch
-        {
-            DurationSource.TemplateEstimate => " (оценка по шаблону)",
-            DurationSource.UserEstimate => " (оценка)",
-            _ => "",
-        };
-        var iv = s is not null ? $" · {time.ToLocal(s.StartUtc):HH:mm}–{time.ToLocal(s.EndUtc):HH:mm}"
-               : e.IsRunning && e.StartUtc is not null ? $" · с {time.ToLocal(e.StartUtc.Value):HH:mm}" : "";
-        var mark = e.Status == EntryStatus.Synced && !e.IsManualClockify ? " ✔" : e.Status == EntryStatus.Failed ? " ⚠" : "";
-        var note = e.ClarificationNote is not null ? $" — {e.ClarificationNote}" : "";
-        return $"{n}. {who} — {e.Description} — {dur}{est}{iv}{mark}{note}";
+        var mark = e.Status == EntryStatus.NeedsClarification ? " ❓" : e.Status == EntryStatus.Synced && !e.IsManualClockify ? " ✔" : "";
+        return $"{n}. {who} — {e.Description} — {dur}{mark}";
     }
 
     public static List<BotReply> Paginate(string text, IReadOnlyList<IReadOnlyList<Button>>? buttons, int limit = 3800)

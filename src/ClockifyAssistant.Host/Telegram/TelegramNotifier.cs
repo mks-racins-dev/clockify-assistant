@@ -19,9 +19,16 @@ public sealed class TelegramNotifier(ITelegramBotClient bot, IAppDbContext db, I
         long? last = null;
         foreach (var page in TimesheetGenerator.Paginate(reply.Text, reply.Buttons))
         {
-            InlineKeyboardMarkup? markup = page.Buttons is { Count: > 0 }
+            ReplyMarkup? markup = page.Buttons is { Count: > 0 }
                 ? new InlineKeyboardMarkup(page.Buttons.Select(row => row.Select(b => InlineKeyboardButton.WithCallbackData(b.Text, b.Data))))
-                : null;
+                : reply.MainMenu
+                    ? new ReplyKeyboardMarkup(BotReply.MenuLayout.Select(row => row.Select(t => new KeyboardButton(t))))
+                    {
+                        ResizeKeyboard = true,
+                        IsPersistent = true,
+                        InputFieldPlaceholder = "Напишите или надиктуйте, что сделали",
+                    }
+                    : null;
             var msg = await bot.SendMessage(chatId.Value, page.Text, replyMarkup: markup, cancellationToken: ct);
             last = msg.MessageId;
         }

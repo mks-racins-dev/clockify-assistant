@@ -13,6 +13,11 @@ public sealed class UserSettings
     public TimeOnly ReminderTime { get; set; } = new(18, 0);
     public string? ClockifyWorkspaceId { get; set; }
     public string? ClockifyUserId { get; set; }
+    /// <summary>Day chosen with "📅 Другой день"; valid only on <see cref="ActiveDateSetOn"/> (resets at midnight).</summary>
+    public DateOnly? ActiveDate { get; set; }
+    public DateOnly? ActiveDateSetOn { get; set; }
+
+    public DateOnly WorkingDate(DateOnly today) => ActiveDate is { } d && ActiveDateSetOn == today ? d : today;
 }
 
 public sealed class CatalogClient
@@ -175,8 +180,9 @@ public sealed class WorkEntry
     /// <summary>"{templateId}:{client}" for template occurrences; unique per day (no duplicates of recurring/suggested templates).</summary>
     public string? OccurrenceKey { get; set; }
 
+    /// <summary>Only the bot's own entries count: by design, what is already in Clockify is not read or counted.</summary>
     public bool CountsTowardsTotal =>
-        !IsRunning && Status is EntryStatus.Draft or EntryStatus.AssumedRecurring or EntryStatus.Confirmed or EntryStatus.Synced or EntryStatus.Failed;
+        !IsRunning && Source != EntrySource.ClockifyImport && Status is EntryStatus.Draft or EntryStatus.AssumedRecurring or EntryStatus.Confirmed or EntryStatus.Synced or EntryStatus.Failed;
 
     public bool IsActive => Status is not EntryStatus.Cancelled;
 

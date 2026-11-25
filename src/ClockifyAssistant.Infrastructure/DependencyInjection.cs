@@ -23,9 +23,6 @@ public static class DependencyInjection
         s.AddScoped<TimesheetGenerator>();
         s.AddScoped<TimesheetApprovalService>();
         s.AddScoped<ClockifySyncService>();
-        s.AddScoped<WeeklySummaryService>();
-        s.AddScoped<WorkingCalendarService>();
-        s.AddScoped<RecurringTaskService>();
         s.AddScoped<NotificationService>();
         s.AddScoped<AssistantBot>();
         return s;
@@ -38,21 +35,21 @@ public static class DependencyInjection
         {
             cfg.GetSection("App").Bind(o);
             if (long.TryParse(cfg["ALLOWED_TELEGRAM_USER_ID"], out var uid)) o.AllowedTelegramUserId = uid;
-            o.ClockifyWorkspaceId = cfg["CLOCKIFY_WORKSPACE_ID"] ?? o.ClockifyWorkspaceId;
+            o.ClockifyWorkspaceId = Env(cfg, "CLOCKIFY_WORKSPACE_ID") ?? NullIfEmpty(o.ClockifyWorkspaceId);
         });
         s.Configure<ClockifyOptions>(o =>
         {
             cfg.GetSection("Clockify").Bind(o);
-            o.ApiKey = cfg["CLOCKIFY_API_KEY"] ?? o.ApiKey;
-            o.BaseUrl = cfg["CLOCKIFY_BASE_URL"] ?? o.BaseUrl;
+            o.ApiKey = Env(cfg, "CLOCKIFY_API_KEY") ?? o.ApiKey;
+            o.BaseUrl = Env(cfg, "CLOCKIFY_BASE_URL") ?? o.BaseUrl;
             if (!o.BaseUrl.EndsWith('/')) o.BaseUrl += "/";
         });
         s.Configure<OpenAiOptions>(o =>
         {
             cfg.GetSection("OpenAI").Bind(o);
-            o.ApiKey = cfg["OPENAI_API_KEY"] ?? o.ApiKey;
-            o.Model = cfg["OPENAI_MODEL"] ?? o.Model;
-            o.TranscribeModel = cfg["OPENAI_TRANSCRIBE_MODEL"] ?? o.TranscribeModel;
+            o.ApiKey = Env(cfg, "OPENAI_API_KEY") ?? o.ApiKey;
+            o.Model = Env(cfg, "OPENAI_MODEL") ?? o.Model;
+            o.TranscribeModel = Env(cfg, "OPENAI_TRANSCRIBE_MODEL") ?? o.TranscribeModel;
         });
 
         var cs = cfg.GetConnectionString("Database") ?? cfg["DATABASE_URL"]
@@ -74,6 +71,11 @@ public static class DependencyInjection
         s.AddScoped<IVoiceTranscriptionService>(sp => sp.GetRequiredService<OpenAiService>());
         return s;
     }
+
+    /// <summary>Empty variables (e.g. "CLOCKIFY_WORKSPACE_ID=" in .env) mean "not set".</summary>
+    private static string? Env(IConfiguration cfg, string key) => NullIfEmpty(cfg[key]);
+
+    private static string? NullIfEmpty(string? s) => string.IsNullOrWhiteSpace(s) ? null : s.Trim();
 
     /// <summary>Accepts both Npgsql format and postgres:// URLs (Railway provides DATABASE_URL as a URL).</summary>
     public static string ToNpgsql(string cs)

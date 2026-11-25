@@ -43,8 +43,6 @@ else
         }
         Cron<InitializeWorkDayJob>(cfg["Schedule:Init"] ?? "0 0 8 ? * MON-FRI");
         Cron<DailySummaryJob>(cfg["Schedule:Summary"] ?? "0 0 16 ? * MON-FRI");
-        Cron<ApprovalReminderJob>(cfg["Schedule:Reminder"] ?? "0 0 18 ? * MON-FRI");
-        Cron<WeeklySummaryJob>(cfg["Schedule:Weekly"] ?? "0 0 18 ? * FRI");
         Cron<RefreshClockifyCatalogJob>(cfg["Schedule:Catalog"] ?? "0 30 7 * * ?");
         Cron<RetryClockifySyncJob>(cfg["Schedule:Retry"] ?? "0 0/5 * * * ?");
         Cron<CleanupJob>(cfg["Schedule:Cleanup"] ?? "0 0 3 ? * SUN");

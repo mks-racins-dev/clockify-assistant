@@ -29,10 +29,10 @@ public static class DataSeeder
 
             foreach (var c in new[] { "Polaris", "Eiropas Apavi LV", "22Games" })
             {
-                list.Add(Extra(c, "ревизия events manager - тестирование событий", 40, minDaysBetween: 7));
-                list.Add(Extra(c, "ревизия commerce manager - проверка url, проверка изображений и др проблем", 40, minDaysBetween: 7));
+                list.Add(Extra(c, "ревизия events manager - тестирование событий", 40));
+                list.Add(Extra(c, "ревизия commerce manager - проверка url, проверка изображений и др проблем", 40));
             }
-            list.Add(Extra("Plateform", "проверить интеграцию лид-форм - zapier - тг бот", 25, minDaysBetween: 7));
+            list.Add(Extra("Plateform", "проверить интеграцию лид-форм - zapier - тг бот", 25));
             var placements = Extra("*", "проверка, как объявления выглядят во всех плейсментах", 10);
             placements.TriggerKeyword = "запуск";
             list.Add(placements);

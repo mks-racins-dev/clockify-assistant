@@ -168,6 +168,16 @@ public class TextAndParsingTests
     }
 
     [Fact]
+    public void Seconds_are_added_stably_and_only_to_whole_minutes()
+    {
+        var a = TimesheetGenerator.WithSeconds(7, 300);
+        Assert.InRange(a - 300, 1, 59);
+        Assert.Equal(a, TimesheetGenerator.WithSeconds(7, 300));
+        Assert.Equal(301, TimesheetGenerator.WithSeconds(7, 301));
+        Assert.True(Enumerable.Range(1, 50).Select(i => TimesheetGenerator.WithSeconds(i, 600)).Distinct().Count() > 20);
+    }
+
+    [Fact]
     public void Same_task_detection()
     {
         Assert.True(WorkEntryService.SameTask("еженедельный отчет", "еженедельный отчет"));

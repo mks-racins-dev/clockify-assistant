@@ -111,11 +111,13 @@ public sealed class ClockifyCatalogService(IAppDbContext db, IClockifyApi api, I
     public async Task<(string WorkspaceId, string UserId)> EnsureIdentityAsync(CancellationToken ct)
     {
         var s = await GetSettingsAsync(ct);
-        if (s.ClockifyWorkspaceId is not null && s.ClockifyUserId is not null) return (s.ClockifyWorkspaceId, s.ClockifyUserId);
+        if (!string.IsNullOrWhiteSpace(s.ClockifyWorkspaceId) && !string.IsNullOrWhiteSpace(s.ClockifyUserId))
+            return (s.ClockifyWorkspaceId, s.ClockifyUserId);
 
         var user = await api.GetCurrentUserAsync(ct);
         s.ClockifyUserId = user.Id;
-        s.ClockifyWorkspaceId = options.Value.ClockifyWorkspaceId ?? user.ActiveWorkspace ?? user.DefaultWorkspace
+        s.ClockifyWorkspaceId = new[] { options.Value.ClockifyWorkspaceId, user.ActiveWorkspace, user.DefaultWorkspace }
+            .FirstOrDefault(x => !string.IsNullOrWhiteSpace(x))
             ?? throw new InvalidOperationException("Не удалось определить workspace Clockify");
         await db.SaveChangesAsync(ct);
         return (s.ClockifyWorkspaceId, s.ClockifyUserId);
@@ -138,6 +140,7 @@ public sealed class ClockifyCatalogService(IAppDbContext db, IClockifyApi api, I
         var clientNames = clients.ToDictionary(c => c.Id, c => c.Name);
         var existing = await db.Projects.Include(p => p.Tasks).Where(p => p.WorkspaceId == ws).ToDictionaryAsync(p => p.ExternalId, ct);
         var seen = new HashSet<string>();
+        var tasksForbidden = false;
         foreach (var p in projects)
         {
             seen.Add(p.Id);
@@ -148,6 +151,7 @@ public sealed class ClockifyCatalogService(IAppDbContext db, IClockifyApi api, I
             e.Billable = p.Billable;
             e.Archived = p.Archived;
 
+            if (tasksForbidden) continue;
             try
             {
                 var tasks = await api.GetTasksAsync(ws, p.Id, ct);
@@ -159,6 +163,12 @@ public sealed class ClockifyCatalogService(IAppDbContext db, IClockifyApi api, I
                     et.Active = !string.Equals(t.Status, "DONE", StringComparison.OrdinalIgnoreCase);
                 }
             }
+            catch (ClockifyApiException ex) when (ex.StatusCode == 403)
+            {
+                // Project tasks are optional (entries are created without taskId); non-admins often can't list them.
+                tasksForbidden = true;
+                log.LogInformation("Нет прав на чтение задач проектов Clockify — задачи пропущены");
+            }
             catch (ClockifyApiException ex) when (!ex.IsAuth)
             {
                 log.LogWarning("Не удалось получить задачи проекта {Project}: {Status}", p.Name, ex.StatusCode);
@@ -168,8 +178,35 @@ public sealed class ClockifyCatalogService(IAppDbContext db, IClockifyApi api, I
         foreach (var (id, p) in existing) if (!seen.Contains(id)) p.Archived = true;
 
         await db.SaveChangesAsync(ct);
-        log.LogInformation("Каталог Clockify обновлён: {Clients} клиентов, {Projects} проектов", clients.Count, projects.Count);
+        var relinked = await RelinkTemplateEntriesAsync(ct);
+        log.LogInformation("Каталог Clockify обновлён: {Clients} клиентов, {Projects} проектов, привязано записей: {Relinked}",
+            clients.Count, projects.Count, relinked);
         return $"Каталог обновлён: клиентов {clients.Count}, проектов {projects.Count(p => !p.Archived)}.";
+    }
+
+    /// <summary>Template entries created before the catalog was available get their project now.</summary>
+    private async Task<int> RelinkTemplateEntriesAsync(CancellationToken ct)
+    {
+        var pending = await db.WorkEntries.Include(e => e.Template)
+            .Where(e => e.Status == EntryStatus.NeedsClarification && e.ProjectId == null && e.TemplateId != null)
+            .ToListAsync(ct);
+        if (pending.Count == 0) return 0;
+        var projects = await db.Projects.Where(p => !p.Archived).ToListAsync(ct);
+        var count = 0;
+        foreach (var e in pending)
+        {
+            var t = e.Template!;
+            var client = t.ClientName == "*" ? e.RawClient : t.ClientName;
+            var p = projects.FirstOrDefault(x => TextNormalizer.Key(x.Name) == TextNormalizer.Key(t.ProjectName) &&
+                                                 TextNormalizer.Key(x.ClientName ?? "") == TextNormalizer.Key(client ?? ""));
+            if (p is null) continue;
+            e.ProjectId = p.Id;
+            e.ClarificationNote = null;
+            e.Status = e.Source is EntrySource.DailyTemplate or EntrySource.WeeklyTemplate ? EntryStatus.AssumedRecurring : EntryStatus.Confirmed;
+            count++;
+        }
+        await db.SaveChangesAsync(ct);
+        return count;
     }
 
     /// <summary>Reports templates whose client/project cannot be found in the catalog.</summary>

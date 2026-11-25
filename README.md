@@ -17,13 +17,15 @@ tests/
   ClockifyAssistant.IntegrationTests  PostgreSQL (Testcontainers), WireMock (Clockify), сквозной сценарий
 ```
 
-## Рабочий день
+## Как пользоваться
 
-- 08:00–16:00 Europe/Riga, без обеда, норма 480 минут. Изменяется через `/settings`.
-- 08:00 — день создаётся, ежедневные и недельные шаблоны добавляются как «предполагаемые» (оценка).
-- 16:00 — сводка: ручные записи Clockify и активный таймер читаются из Clockify, при дефиците предлагаются дополнительные шаблоны. Они не учитываются, пока вы не подтвердите, что задача действительно была выполнена.
-- 18:00 — напоминание, если сводка не утверждена. Пятница 18:00 — недельная статистика.
-- После перезапуска пропущенные уведомления досылаются (каждое не более одного раза).
+1. Днём пишете или надиктовываете боту, что сделали: «по полярис запускала рекламу полтора часа». Регулярные задачи (ежедневные и по дням недели) бот добавляет сам.
+2. В 16:00 бот присылает сводку. Поправить можно кнопками «✏️ Изменить время» и «🚫 Убрать».
+3. Нажимаете «✅ Утвердить и записать в Clockify» — бот вносит всё по нужным проектам.
+
+Внизу чата две кнопки: «📋 Сегодня» и «✅ Сводка». Других команд не нужно (`/refresh` — служебная: перечитать проекты из Clockify).
+
+Рабочий день 08:00–16:00 Europe/Riga, норма 8 часов. Выходные и праздники Латвии пропускаются. Если бот был выключен в 16:00, сводка придёт после запуска.
 
 ## Гарантии записи в Clockify
 
@@ -52,7 +54,7 @@ dotnet user-secrets set TELEGRAM_BOT_TOKEN "..."
 dotnet user-secrets set ALLOWED_TELEGRAM_USER_ID "..."
 dotnet user-secrets set CLOCKIFY_API_KEY "..."
 dotnet user-secrets set OPENAI_API_KEY "..."
-dotnet user-secrets set ConnectionStrings:Database "Host=localhost;Database=clockify_assistant;Username=postgres;Password=postgres"
+dotnet user-secrets set ConnectionStrings:Database "Host=localhost;Port=5433;Database=clockify_assistant;Username=postgres;Password=postgres"
 dotnet run -- migrate         # миграции + seed шаблонов (отдельный контролируемый шаг)
 dotnet run
 ```
@@ -81,12 +83,6 @@ dotnet run
 3. Replicas = 1 (long polling), Restart policy = Always, Healthcheck path `/health`. Публичный домен не нужен.
 4. Миграции: Pre-deploy command `dotnet ClockifyAssistant.Host.dll migrate` или `RUN_MIGRATIONS=true`.
 5. Включите backups для PostgreSQL. Ошибки видны в логах сервиса, состояние очереди — в `/status`.
-
-## Команды
-
-`/today` `/yesterday` `/summary [дата]` `/week` `/add Клиент; описание; минуты [; дата]` `/edit N минуты|описание` `/delete N`
-`/templates` `/template_set ID мин` `/template_off ID` `/template_on ID` `/template_add …` `/projects` `/alias алиас = Клиент`
-`/refresh` `/dayoff [дата]` `/vacation дд.мм-дд.мм` `/sick [дата]` `/workday дата` `/pending` `/status` `/settings` `/help`
 
 ## Тесты
 

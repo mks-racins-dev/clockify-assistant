@@ -109,8 +109,15 @@ public interface IVoiceTranscriptionService
 
 public sealed record Button(string Text, string Data);
 
-public sealed record BotReply(string Text, IReadOnlyList<IReadOnlyList<Button>>? Buttons = null)
+/// <param name="MainMenu">Attach the persistent bottom keyboard (used when the message has no inline buttons).</param>
+public sealed record BotReply(string Text, IReadOnlyList<IReadOnlyList<Button>>? Buttons = null, bool MainMenu = false)
 {
+    public static readonly string[][] MenuLayout = [[MenuToday, MenuSummary], [MenuOtherDay]];
+
+    public const string MenuToday = "📋 Сегодня";
+    public const string MenuSummary = "✅ Сводка";
+    public const string MenuOtherDay = "📅 Другой день";
+
     public static implicit operator BotReply(string text) => new(text);
 }
 

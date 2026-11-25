@@ -38,20 +38,6 @@ public sealed class DailySummaryJob(IServiceScopeFactory s, ILogger<DailySummary
 }
 
 [DisallowConcurrentExecution]
-public sealed class ApprovalReminderJob(IServiceScopeFactory s, ILogger<ApprovalReminderJob> l) : ScopedJob(s, l)
-{
-    protected override Task RunAsync(IServiceProvider sp, CancellationToken ct) =>
-        sp.GetRequiredService<NotificationService>().SendReminderAsync(sp.GetRequiredService<TimeContext>().Today, ct);
-}
-
-[DisallowConcurrentExecution]
-public sealed class WeeklySummaryJob(IServiceScopeFactory s, ILogger<WeeklySummaryJob> l) : ScopedJob(s, l)
-{
-    protected override Task RunAsync(IServiceProvider sp, CancellationToken ct) =>
-        sp.GetRequiredService<NotificationService>().SendWeeklyAsync(sp.GetRequiredService<TimeContext>().Today, ct);
-}
-
-[DisallowConcurrentExecution]
 public sealed class RefreshClockifyCatalogJob(IServiceScopeFactory s, ILogger<RefreshClockifyCatalogJob> l) : ScopedJob(s, l)
 {
     protected override async Task RunAsync(IServiceProvider sp, CancellationToken ct)

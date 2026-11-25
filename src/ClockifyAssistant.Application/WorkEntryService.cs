@@ -57,11 +57,8 @@ public sealed class WorkEntryService(IAppDbContext db, TimeContext time, WorkDay
         RefreshStatus(entry, resolution);
         day.MarkChanged();
 
-        WorkEntry? suggestion = null;
-        if (entry.ProjectId is not null) suggestion = await ApplyDependencyRulesAsync(day, entry, ct);
-
         await db.SaveChangesAsync(ct);
-        return new(entry, existing is not null, resolution, suggestion);
+        return new(entry, existing is not null, resolution, null);
     }
 
     private static void RefreshStatus(WorkEntry entry, ResolveResult? resolution)
@@ -106,31 +103,6 @@ public sealed class WorkEntryService(IAppDbContext db, TimeContext time, WorkDay
         var words = template.ToLowerInvariant().Split([' ', '-', ','], StringSplitOptions.RemoveEmptyEntries).Where(w => w.Length >= 5).ToList();
         var t = text.ToLowerInvariant();
         return words.Count > 0 && words.Count(w => t.Contains(w[..^1])) * 2 >= words.Count;
-    }
-
-    /// <summary>UC-09: launching a campaign suggests a placement check for the same client on the same day.</summary>
-    private async Task<WorkEntry?> ApplyDependencyRulesAsync(WorkDay day, WorkEntry trigger, CancellationToken ct)
-    {
-        var rules = await db.Templates.AsNoTracking().Where(t => t.Active && t.TriggerKeyword != null).ToListAsync(ct);
-        foreach (var rule in rules)
-        {
-            if (!trigger.Description.Contains(rule.TriggerKeyword!, StringComparison.OrdinalIgnoreCase)) continue;
-            if (trigger.Description.Contains("плейсмент", StringComparison.OrdinalIgnoreCase)) continue; // already included
-            var key = $"{rule.Id}:{trigger.RawClient}";
-            if (day.Entries.Any(e => e.OccurrenceKey == key)) continue;
-            if (day.Entries.Any(e => e.IsActive && e.ProjectId == trigger.ProjectId && SameTask(e.Description, rule.Description))) continue;
-
-            var s = new WorkEntry
-            {
-                ProjectId = trigger.ProjectId, RawClient = trigger.RawClient, TemplateId = rule.Id, OccurrenceKey = key,
-                Description = TextNormalizer.Description(rule.Description), DurationSeconds = rule.DefaultMinutes * 60,
-                Source = EntrySource.DependencyRule, DurationSource = DurationSource.TemplateEstimate, Status = EntryStatus.Suggested,
-                CreatedUtc = time.NowUtc, UpdatedUtc = time.NowUtc,
-            };
-            day.Entries.Add(s);
-            return s;
-        }
-        return null;
     }
 
     public async Task<WorkEntry?> FindByNumberAsync(DateOnly date, int number, CancellationToken ct)
