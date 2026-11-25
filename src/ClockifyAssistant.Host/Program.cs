@@ -58,8 +58,9 @@ if (!string.IsNullOrEmpty(port)) builder.WebHost.UseUrls($"http://0.0.0.0:{port}
 
 var app = builder.Build();
 
-// Migrations are a controlled step: `dotnet ClockifyAssistant.Host.dll migrate`, or RUN_MIGRATIONS=true at start.
-if (migrateOnly || string.Equals(cfg["RUN_MIGRATIONS"], "true", StringComparison.OrdinalIgnoreCase))
+// Migrations run at start by default (single replica); opt out with RUN_MIGRATIONS=false.
+// `dotnet ClockifyAssistant.Host.dll migrate` applies them and exits.
+if (migrateOnly || !string.Equals(cfg["RUN_MIGRATIONS"]?.Trim(), "false", StringComparison.OrdinalIgnoreCase))
 {
     await using var scope = app.Services.CreateAsyncScope();
     var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
