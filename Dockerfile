@@ -10,9 +10,13 @@ COPY src/ src/
 RUN dotnet publish src/ClockifyAssistant.Host/ClockifyAssistant.Host.csproj -c Release -o /app --no-restore
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0
+# libgssapi-krb5-2: Npgsql probes for Kerberos at startup; without it the runtime logs a noisy (harmless) error.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgssapi-krb5-2 \
+    && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
-ENV ASPNETCORE_URLS=http://0.0.0.0:8080 \
-    DOTNET_gcServer=0 \
+# The base image already listens on ASPNETCORE_HTTP_PORTS=8080.
+ENV DOTNET_gcServer=0 \
     TZ=Europe/Riga
 COPY --from=build /app .
 USER $APP_UID

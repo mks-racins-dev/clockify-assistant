@@ -92,7 +92,7 @@ public sealed class ClockifyCatalogService(IAppDbContext db, IClockifyApi api, I
 {
     public async Task<UserSettings> GetSettingsAsync(CancellationToken ct)
     {
-        var s = await db.UserSettings.FirstOrDefaultAsync(ct);
+        var s = await db.UserSettings.OrderBy(x => x.Id).FirstOrDefaultAsync(ct);
         if (s is null)
         {
             var o = options.Value;

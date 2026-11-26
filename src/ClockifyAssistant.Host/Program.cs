@@ -54,7 +54,7 @@ builder.Services.AddHealthChecks().AddDbContextCheck<AppDbContext>("database");
 builder.Services.Configure<HostOptions>(o => o.ShutdownTimeout = TimeSpan.FromSeconds(25));
 
 var port = Environment.GetEnvironmentVariable("PORT");
-if (!string.IsNullOrEmpty(port)) builder.WebHost.UseUrls($"http://0.0.0.0:{port}");
+if (!string.IsNullOrEmpty(port)) builder.WebHost.UseSetting(WebHostDefaults.HttpPortsKey, port);
 
 var app = builder.Build();
 

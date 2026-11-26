@@ -9,7 +9,7 @@ public sealed class TelegramNotifier(ITelegramBotClient bot, IAppDbContext db, I
 {
     public async Task<long?> SendAsync(BotReply reply, CancellationToken ct)
     {
-        var chatId = await db.UserSettings.AsNoTracking().Select(s => s.TelegramChatId).FirstOrDefaultAsync(ct);
+        var chatId = await db.UserSettings.AsNoTracking().OrderBy(s => s.Id).Select(s => s.TelegramChatId).FirstOrDefaultAsync(ct);
         if (chatId is null)
         {
             log.LogWarning("Чат пользователя неизвестен — отправьте боту /start");
