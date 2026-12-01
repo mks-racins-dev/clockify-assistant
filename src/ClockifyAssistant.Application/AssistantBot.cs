@@ -158,8 +158,9 @@ public sealed class AssistantBot(
                 if (e.ProjectId is null)
                 {
                     sb.AppendLine("   ❓ какой проект?");
-                    foreach (var c in o.Resolution.Candidates.Take(6))
-                        buttons.Add([new Button(Short(c.DisplayName), $"pp:{e.Id}:{c.Id}")]);
+                    var (list, rows) = ProjectChoice(e.Id, o.Resolution.Candidates.Take(6).ToList());
+                    sb.Append(list);
+                    buttons.AddRange(rows);
                 }
                 else
                 {
@@ -192,6 +193,15 @@ public sealed class AssistantBot(
 
     private static IReadOnlyList<Button> DurationButtons(int entryId) =>
         new[] { 5, 10, 15, 20, 30, 45, 60, 90, 120 }.Select(m => new Button(m < 60 ? $"{m}м" : $"{m / 60.0:0.#}ч", $"du:{entryId}:{m}")).ToList();
+
+    /// <summary>Full project names as a numbered list in the text (buttons truncate long labels) plus number buttons, 5 per row.</summary>
+    private static (string List, List<IReadOnlyList<Button>> Rows) ProjectChoice(int entryId, IReadOnlyList<CatalogProject> candidates)
+    {
+        var list = string.Concat(candidates.Select((c, i) => $"{i + 1}. {c.DisplayName}\n"));
+        var rows = candidates.Select((c, i) => new Button($"{i + 1}", $"pp:{entryId}:{c.Id}"))
+            .Chunk(5).Select(r => (IReadOnlyList<Button>)r).ToList();
+        return (list, rows);
+    }
 
     private static string Short(string s) => s.Length <= 40 ? s : s[..39] + "…";
 
@@ -277,7 +287,7 @@ public sealed class AssistantBot(
         var aliases = await db.Aliases.AsNoTracking().ToListAsync(ct);
         var res = ProjectMatcher.Resolve(e.RawClient, null, all, aliases, "");
         var candidates = res.Candidates.Count > 0 ? res.Candidates : all.OrderBy(p => p.ClientName).ToList();
-        return new BotReply($"«{e.Description}»: какой проект?",
-            candidates.Take(20).Select(c => (IReadOnlyList<Button>)[new Button(Short(c.DisplayName), $"pp:{e.Id}:{c.Id}")]).ToList());
+        var (list, rows) = ProjectChoice(e.Id, candidates.Take(20).ToList());
+        return new BotReply($"«{e.Description}»: какой проект?\n\n{list}", rows);
     }
 }
