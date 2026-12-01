@@ -18,7 +18,6 @@ public static class DataSeeder
             var list = new List<TaskTemplate>();
             foreach (var c in new[] { "Plateform", "East101", "Polaris", "Hungry Angry", "Uniki", "Eiropas Apavi LV", "22Games" })
                 list.Add(Daily(c, MetaAds, "проверка аккаунта и критических проблем", 5));
-            list.Add(Daily(Internal, "Process Organization", "коммуникация с командой на протяжении дня", 60));
             list.Add(Daily(External, "SMM Ads Team Meet", "дейли", 20));
 
             list.Add(Weekly(WeekDays.Monday, "Uniki", MetaAds, "еженедельный отчет", 60));
@@ -43,6 +42,10 @@ public static class DataSeeder
 
             db.Templates.AddRange(list);
         }
+
+        // Retired templates: deactivate in databases seeded before they were removed.
+        foreach (var t in await db.Templates.Where(t => t.Active && t.ClientName == Internal && t.ProjectName == "Process Organization" && t.Description == "коммуникация с командой на протяжении дня").ToListAsync(ct))
+            t.Active = false;
 
         // Insert any built-in aliases that are missing (existing rows, including user edits, are left untouched).
         var existing = (await db.Aliases.Select(a => a.Alias).ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);

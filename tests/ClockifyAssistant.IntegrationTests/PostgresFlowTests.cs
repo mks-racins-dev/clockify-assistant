@@ -126,12 +126,12 @@ public sealed class PostgresFlowTests : IAsyncLifetime
 
         var outcome = await Run(sp => sp.GetRequiredService<AssistantBot>().HandleCallbackAsync(approve, 42, default));
         Assert.Equal("Утверждено", outcome.Toast);
-        Assert.Equal(11, _created.Count); // 9 daily + Monday weekly report + campaign launch (suggestions are not sent)
+        Assert.Equal(10, _created.Count); // 8 daily + Monday weekly report + campaign launch (suggestions are not sent)
         Assert.Contains(_notifier.Sent, t => t.Contains("Сверка с Clockify: всё на месте"));
 
         // Pressing the same button again (duplicate callback) creates nothing new.
         await Run(sp => sp.GetRequiredService<AssistantBot>().HandleCallbackAsync(approve, 42, default));
-        Assert.Equal(11, _created.Count);
+        Assert.Equal(10, _created.Count);
 
         var status = await Run(sp => sp.GetRequiredService<AppDbContext>().WorkDays.Where(d => d.Date == Monday).Select(d => d.Status).FirstAsync());
         Assert.Equal(WorkDayStatus.Synced, status);

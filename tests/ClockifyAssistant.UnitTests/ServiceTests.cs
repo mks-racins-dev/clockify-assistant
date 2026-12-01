@@ -8,11 +8,11 @@ namespace ClockifyAssistant.UnitTests;
 public class WorkDayTests
 {
     [Theory]
-    [InlineData("2026-11-23", 175)] // Mon
-    [InlineData("2026-11-24", 175)] // Tue
-    [InlineData("2026-11-25", 215)] // Wed
-    [InlineData("2026-11-26", 175)] // Thu
-    [InlineData("2026-11-27", 115)] // Fri
+    [InlineData("2026-11-23", 115)] // Mon
+    [InlineData("2026-11-24", 115)] // Tue
+    [InlineData("2026-11-25", 155)] // Wed
+    [InlineData("2026-11-26", 115)] // Thu
+    [InlineData("2026-11-27", 55)] // Fri
     public async Task Baseline_templates_per_weekday(string date, int minutes)
     {
         var d = DateOnly.Parse(date);
@@ -33,7 +33,7 @@ public class WorkDayTests
         await host.RunAsync(sp => sp.GetRequiredService<WorkDayService>().EnsureDayAsync(d, default));
         await host.RunAsync(sp => sp.GetRequiredService<WorkDayService>().EnsureDayAsync(d, default));
         var count = await host.RunAsync(sp => sp.GetRequiredService<IAppDbContext>().WorkEntries.CountAsync());
-        Assert.Equal(10, count); // 9 daily + 1 Monday weekly
+        Assert.Equal(9, count); // 8 daily + 1 Monday weekly
     }
 
     [Fact]
@@ -112,22 +112,22 @@ public class TimesheetFlowTests
     {
         await using var host = await DayWithWorkAsync();
         var r = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
-        Assert.Equal((175 + 120) * 60, r.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        Assert.Equal((115 + 120) * 60, r.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
         var text = string.Concat(r.Messages.Select(m => m.Text));
-        Assert.Contains("Итого: 4 ч 55 мин", text);
+        Assert.Contains("Итого: 3 ч 55 мин", text);
         Assert.Contains(r.Messages[^1].Buttons!.SelectMany(b => b), b => b.Data.StartsWith("ap:"));
     }
 
     [Fact]
     public async Task Short_day_offers_in_passing_tasks_only_up_to_target_and_only_confirmed_count()
     {
-        await using var host = await DayWithWorkAsync(); // 175 + 120 = 295 min → 185 min missing
+        await using var host = await DayWithWorkAsync(); // 115 + 120 = 235 min → 245 min missing
         var r = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
         var offered = r.Day!.Entries.Where(e => e.Status == EntryStatus.Suggested).ToList();
         Assert.NotEmpty(offered);
-        Assert.True(offered.Sum(e => e.DurationSeconds ?? 0) <= (185 + 10) * 60);
+        Assert.True(offered.Sum(e => e.DurationSeconds ?? 0) <= (245 + 10) * 60);
         Assert.DoesNotContain(offered, e => e.Description.Contains("плейсмент")); // no launch today
-        Assert.Equal(295 * 60, r.Day.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        Assert.Equal(235 * 60, r.Day.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
         Assert.Contains("Что из этого вы делали", string.Concat(r.Messages.Select(m => m.Text)));
 
         // Confirm one, decline another; regenerate → declined one is not offered again.
@@ -135,7 +135,7 @@ public class TimesheetFlowTests
         await host.RunAsync(sp => bot(sp).HandleCallbackAsync($"sg:{offered[0].Id}", TestHost.UserId, default));
         await host.RunAsync(sp => bot(sp).HandleCallbackAsync($"sx:{offered[1].Id}", TestHost.UserId, default));
         var r2 = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
-        Assert.Equal(295 * 60 + offered[0].DurationSeconds, r2.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        Assert.Equal(235 * 60 + offered[0].DurationSeconds, r2.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
         Assert.DoesNotContain(r2.Day.Entries, e => e.Status == EntryStatus.Suggested && e.OccurrenceKey == offered[1].OccurrenceKey);
     }
 
@@ -159,7 +159,7 @@ public class TimesheetFlowTests
 
         var r = await host.RunAsync(sp => sp.GetRequiredService<TimesheetGenerator>().GenerateAsync(Monday, true, default));
         Assert.DoesNotContain(r.Revision!.Entries, e => e.IsManualClockify);
-        Assert.Equal((175 + 120) * 60, r.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
+        Assert.Equal((115 + 120) * 60, r.Day!.Entries.Where(e => e.CountsTowardsTotal).Sum(e => e.DurationSeconds ?? 0));
         Assert.Contains(r.Revision.Entries, e => e.StartUtc == start); // day starts at 08:00 regardless
     }
 
@@ -428,6 +428,6 @@ public class BotTests
         var approve = fresh[^1].Buttons!.SelectMany(b => b).Single(b => b.Data.StartsWith("ap:")).Data;
         var ok = await host.RunAsync(sp => bot(sp).HandleCallbackAsync(approve, TestHost.UserId, default));
         Assert.Equal("Утверждено", ok.Toast);
-        Assert.Equal(10, host.Clockify.CreateCalls);
+        Assert.Equal(9, host.Clockify.CreateCalls);
     }
 }
