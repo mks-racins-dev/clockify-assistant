@@ -44,22 +44,36 @@ public static class DataSeeder
             db.Templates.AddRange(list);
         }
 
-        if (!await db.Aliases.AnyAsync(ct))
-        {
-            var aliases = new (string Alias, string Client)[]
-            {
-                ("полярис", "Polaris"), ("полярик", "Polaris"), ("polaris", "Polaris"),
-                ("плейтформ", "Plateform"), ("платформа", "Plateform"), ("plateform", "Plateform"),
-                ("юники", "Uniki"), ("уники", "Uniki"), ("uniki", "Uniki"),
-                ("hungry", "Hungry Angry"), ("ханри", "Hungry Angry"), ("хангри", "Hungry Angry"),
-                ("east", "East101"), ("ист", "East101"),
-                ("европас", "Eiropas Apavi LV"), ("eiropas", "Eiropas Apavi LV"),
-                ("22games", "22Games"), ("22 геймс", "22Games"),
-            };
-            db.Aliases.AddRange(aliases.Select(a => new ProjectAlias { Alias = a.Alias, ClientName = a.Client }));
-        }
+        // Insert any built-in aliases that are missing (existing rows, including user edits, are left untouched).
+        var existing = (await db.Aliases.Select(a => a.Alias).ToListAsync(ct)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var (alias, client) in DefaultAliases)
+            if (existing.Add(alias))
+                db.Aliases.Add(new ProjectAlias { Alias = alias, ClientName = client });
         await db.SaveChangesAsync(ct);
     }
+
+    private static readonly (string Alias, string Client)[] DefaultAliases =
+    {
+        ("polaris", "Polaris"), ("полярис", "Polaris"), ("полярик", "Polaris"), ("поларис", "Polaris"),
+
+        ("plateform", "Plateform"), ("platform", "Plateform"), ("плейт", "Plateform"), ("плейформ", "Plateform"),
+        ("плейтформ", "Plateform"), ("платформ", "Plateform"), ("платформа", "Plateform"), ("плато", "Plateform"),
+
+        ("uniki", "Uniki"), ("юники", "Uniki"), ("уники", "Uniki"), ("юник", "Uniki"),
+
+        ("hungry", "Hungry Angry"), ("hungryangry", "Hungry Angry"), ("ha", "Hungry Angry"), ("ха", "Hungry Angry"),
+        ("хангри", "Hungry Angry"), ("ханри", "Hungry Angry"), ("хангриэнгри", "Hungry Angry"), ("хангри энгри", "Hungry Angry"),
+
+        ("east", "East101"), ("east 101", "East101"), ("ист", "East101"), ("ист101", "East101"), ("ист 101", "East101"),
+
+        ("eiropas", "Eiropas Apavi LV"), ("европас", "Eiropas Apavi LV"), ("apavi", "Eiropas Apavi LV"), ("апави", "Eiropas Apavi LV"),
+
+        ("22games", "22Games"), ("22", "22Games"), ("22 games", "22Games"), ("22геймс", "22Games"),
+        ("22 геймс", "22Games"), ("геймс", "22Games"), ("games", "22Games"),
+
+        ("mprental", "MPRental"), ("mp rental", "MPRental"), ("mp", "MPRental"), ("мпрентал", "MPRental"),
+        ("мп рентал", "MPRental"), ("мп", "MPRental"), ("рентал", "MPRental"),
+    };
 
     private static TaskTemplate Daily(string client, string project, string desc, int minutes) => new()
     {
