@@ -78,6 +78,7 @@ public sealed class PostgresFlowTests : IAsyncLifetime
         var projects = clients.Select((c, i) => new { id = $"p{i}", name = "Meta Ads", clientId = $"c{i}", clientName = c, billable = true, archived = false })
             .Append(new { id = "pint", name = "Process Organization", clientId = "ci", clientName = DataSeeder.Internal, billable = false, archived = false })
             .Append(new { id = "pext", name = "SMM Ads Team Meet", clientId = "ce", clientName = DataSeeder.External, billable = false, archived = false })
+            .Append(new { id = "pwp", name = "Work plan and communications", clientId = "ce", clientName = DataSeeder.External, billable = false, archived = false })
             .ToArray();
         _clockify.Given(Request.Create().WithPath("/api/v1/workspaces/ws1/projects").UsingGet()).RespondWith(Response.Create().WithBodyAsJson(projects));
         _clockify.Given(Request.Create().WithPath("/api/v1/workspaces/ws1/clients").UsingGet()).RespondWith(Response.Create().WithBodyAsJson(Array.Empty<object>()));
@@ -126,12 +127,12 @@ public sealed class PostgresFlowTests : IAsyncLifetime
 
         var outcome = await Run(sp => sp.GetRequiredService<AssistantBot>().HandleCallbackAsync(approve, 42, default));
         Assert.Equal("Утверждено", outcome.Toast);
-        Assert.Equal(10, _created.Count); // 8 daily + Monday weekly report + campaign launch (suggestions are not sent)
+        Assert.Equal(12, _created.Count); // 10 daily + Monday weekly report + campaign launch (suggestions are not sent)
         Assert.Contains(_notifier.Sent, t => t.Contains("Сверка с Clockify: всё на месте"));
 
         // Pressing the same button again (duplicate callback) creates nothing new.
         await Run(sp => sp.GetRequiredService<AssistantBot>().HandleCallbackAsync(approve, 42, default));
-        Assert.Equal(10, _created.Count);
+        Assert.Equal(12, _created.Count);
 
         var status = await Run(sp => sp.GetRequiredService<AppDbContext>().WorkDays.Where(d => d.Date == Monday).Select(d => d.Status).FirstAsync());
         Assert.Equal(WorkDayStatus.Synced, status);

@@ -43,6 +43,12 @@ public static class DataSeeder
             db.Templates.AddRange(list);
         }
 
+        // Templates added after the initial seed: insert into any database that does not have them yet
+        // (matched by client/project/description, so a template deactivated by the user is not re-added).
+        foreach (var t in AddedTemplates())
+            if (!await db.Templates.AnyAsync(x => x.ClientName == t.ClientName && x.ProjectName == t.ProjectName && x.Description == t.Description, ct))
+                db.Templates.Add(t);
+
         // Retired templates: deactivate in databases seeded before they were removed.
         foreach (var t in await db.Templates.Where(t => t.Active && t.ClientName == Internal && t.ProjectName == "Process Organization" && t.Description == "коммуникация с командой на протяжении дня").ToListAsync(ct))
             t.Active = false;
@@ -54,6 +60,12 @@ public static class DataSeeder
                 db.Aliases.Add(new ProjectAlias { Alias = alias, ClientName = client });
         await db.SaveChangesAsync(ct);
     }
+
+    private static IEnumerable<TaskTemplate> AddedTemplates() =>
+    [
+        Daily(External, "Work plan and communications", "заполнение клокифай", 15),
+        Daily(External, "Work plan and communications", "проверка почты и чатов", 10),
+    ];
 
     private static readonly (string Alias, string Client)[] DefaultAliases =
     {

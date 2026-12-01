@@ -94,6 +94,7 @@ public sealed class FakeClockify : IClockifyApi
             f.Projects.Add(new($"p{++i}", "Meta Ads", $"c{i}", c, true, false));
         f.Projects.Add(new("pint", "Process Organization", "cint", DataSeeder.Internal, false, false));
         f.Projects.Add(new("pext", "SMM Ads Team Meet", "cext", DataSeeder.External, false, false));
+        f.Projects.Add(new("pext3", "Work plan and communications", "cext", DataSeeder.External, false, false));
         f.Projects.Add(new("pext2", "Other", "cext", DataSeeder.External, false, false));
         return f;
     }
