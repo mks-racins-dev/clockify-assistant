@@ -360,6 +360,38 @@ public class BotTests
     }
 
     [Fact]
+    public async Task Update_by_number_from_text_asks_before_changing()
+    {
+        await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 23, 12, 0, 0));
+        AssistantBot bot(IServiceProvider sp) => sp.GetRequiredService<AssistantBot>();
+        host.Parser.Next = new ParsedMessage(UserIntent.AddTasks, [new ParsedTask("uniki", null, "анализ", 45, true, null)], null, null, null, null, null, null, []);
+        await host.RunAsync(sp => bot(sp).HandleTextAsync("по uniki анализ 45 минут", false, default));
+
+        host.Parser.Next = new ParsedMessage(UserIntent.UpdateTask, [], 1, 20, null, null, null, null, []);
+        var ask = await host.RunAsync(sp => bot(sp).HandleTextAsync("поменяй 1 на 20 минут", false, default));
+        Assert.StartsWith("Изменить №1", ask[0].Text);
+        var yes = ask[0].Buttons![0][0].Data;
+        Assert.StartsWith("du:", yes);
+        Assert.Equal("nx", ask[0].Buttons![0][1].Data);
+
+        var entryId = int.Parse(yes.Split(':')[1]);
+        Assert.NotEqual(20 * 60, await host.RunAsync(sp => sp.GetRequiredService<IAppDbContext>().WorkEntries.Where(e => e.Id == entryId).Select(e => e.DurationSeconds).SingleAsync()));
+
+        await host.RunAsync(sp => bot(sp).HandleCallbackAsync(yes, TestHost.UserId, default));
+        Assert.Equal(20 * 60, await host.RunAsync(sp => sp.GetRequiredService<IAppDbContext>().WorkEntries.Where(e => e.Id == entryId).Select(e => e.DurationSeconds).SingleAsync()));
+    }
+
+    [Fact]
+    public async Task Number_with_work_description_adds_a_new_task_instead_of_updating()
+    {
+        await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 23, 12, 0, 0));
+        host.Parser.Next = new ParsedMessage(UserIntent.UpdateTask, [new ParsedTask("uniki", null, "планирование спринта", 22, true, null)], 1, 22, null, null, null, null, []);
+        var r = await host.RunAsync(sp => sp.GetRequiredService<AssistantBot>().HandleTextAsync("22 - планирование спринта - 22 мин", false, default));
+        Assert.Contains("➕", r[0].Text);
+        Assert.Contains("планирование спринта", r[0].Text);
+    }
+
+    [Fact]
     public async Task Other_day_button_routes_tasks_to_picked_date_until_back_to_today()
     {
         await using var host = await TestHost.CreateAsync(new DateTime(2026, 11, 24, 12, 0, 0)); // Tue

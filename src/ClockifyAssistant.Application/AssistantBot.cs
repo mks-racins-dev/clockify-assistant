@@ -61,7 +61,10 @@ public sealed class AssistantBot(
             return ["Не получилось распознать сообщение. Попробуйте ещё раз чуть позже."];
         }
 
-        return parsed.Intent switch
+        // A message that describes work is a new task, even if the model also read a number as "task №N".
+        var intent = parsed.Intent is UserIntent.UpdateTask or UserIntent.DeleteTask && parsed.Tasks.Count > 0 ? UserIntent.AddTasks : parsed.Intent;
+
+        return intent switch
         {
             UserIntent.AddTasks when parsed.Tasks.Count > 0 => await AddTasksAsync(parsed.Tasks, isVoice ? EntrySource.UserVoice : EntrySource.UserText, ct),
             UserIntent.UpdateTask when parsed.TaskNumber is not null && parsed.DurationMinutes is > 0 => await UpdateByNumberAsync(parsed.TaskNumber.Value, parsed.DurationMinutes.Value, ct),
@@ -182,13 +185,19 @@ public sealed class AssistantBot(
     private async Task<IReadOnlyList<BotReply>> UpdateByNumberAsync(int number, int minutes, CancellationToken ct)
     {
         var e = await entries.FindByNumberAsync(await WorkingDateAsync(ct), number, ct);
-        return e is null ? [$"Задачи №{number} нет. Нажмите «📋 Сегодня»."] : [await entries.SetDurationAsync(e.Id, minutes, ct)];
+        if (e is null) return [$"Задачи №{number} нет. Нажмите «📋 Сегодня»."];
+        // Never change an entry from free text silently: the parser may have misread a number. Ask first.
+        var was = e.DurationSeconds is > 0 ? TextNormalizer.FormatMinutes(e.DurationSeconds.Value) : "без времени";
+        return [new BotReply($"Изменить №{number} «{e.Description}»: {was} → {TextNormalizer.FormatMinutes(minutes * 60)}?",
+            [[new Button("✅ Да, изменить", $"du:{e.Id}:{minutes}"), new Button("✖ Нет", "nx")]])];
     }
 
     private async Task<IReadOnlyList<BotReply>> RemoveByNumberAsync(int number, CancellationToken ct)
     {
         var e = await entries.FindByNumberAsync(await WorkingDateAsync(ct), number, ct);
-        return e is null ? [$"Задачи №{number} нет. Нажмите «📋 Сегодня»."] : [await entries.ExcludeAsync(e.Id, ct)];
+        if (e is null) return [$"Задачи №{number} нет. Нажмите «📋 Сегодня»."];
+        return [new BotReply($"Убрать №{number} «{e.Description}»?",
+            [[new Button("🚫 Да, убрать", $"ex:{e.Id}"), new Button("✖ Нет", "nx")]])];
     }
 
     private static IReadOnlyList<Button> DurationButtons(int entryId) =>
@@ -223,6 +232,8 @@ public sealed class AssistantBot(
         {
             case "noop":
                 return new("Ок", []);
+            case "nx":
+                return new("Ничего не изменено", ["Ок, ничего не меняю. Если это была новая задача — напишите клиента словами, например «22games — планирование спринта 20 мин»."]);
             case "ap":
             {
                 var r = await approval.ApproveAsync(Arg(1), p[2], userId, ct);
